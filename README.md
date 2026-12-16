@@ -32,6 +32,7 @@
 - Support for multiple queries in one exercise
 - Allow submitted query to return columns in different order than the solution
 - Feedback in language of user (Dutch or English)
+- Optional [database and solution per language](#exercises-in-more-than-one-language), so one exercise can serve an English and a Dutch course
 - Extensive [customization possible in `config.json`](#optional-evaluation-settings-in-configjson)
 - Elaborate [feedback](#feedback)
 
@@ -54,10 +55,12 @@
 * [Optional `evaluation` settings in `config.json`](#optional--evaluation--settings-in--configjson-)
   + [Regex match settings](#regex-match-settings)
   + [Example of modified settings](#example-of-modified-settings)
+* [Exercises in more than one language](#exercises-in-more-than-one-language)
 * [Generator scripts](#generator-scripts)
   + [Generate empty database with Python script](#generate-empty-database-with-python-script)
   + [Generate database based on changes from previous exercises from scratch](#generate-database-based-on-changes-from-previous-exercises-from-scratch)
   + [Generate updated database based with changes from previous exercises](#generate-updated-database-based-with-changes-from-previous-exercises)
+  + [Generate the database for another language](#generate-the-database-for-another-language)
 * [Recommended database tools for SQLite](#recommended-database-tools-for-sqlite)
 * [How to generate a database diagram with table relationships?](#how-to-generate-a-database-diagram-with-table-relationships-)
   + [Add database schema overview to each exercise](#add-database-schema-overview-to-each-exercise)
@@ -70,8 +73,9 @@
 
 Add your solution file (`solution.sql`) and database(s) (`.sqlite`) to the **`evaluation`** folder. The `solution.sql`
 file can contain multiple queries. You can define a different name for the solution in the `config.json` file. If you
-add multiple databases, the queries will be executed on all databases. The names of the databases don't matter. Absolute
-necessary files are marked with `▶` in the tree structure below.
+add multiple databases, the queries will be executed on all databases. The names of the databases don't matter, except
+for language suffixes such as `.en`, `.nl` and `.fr` (see [Exercises in more than one language](#exercises-in-more-than-one-language)).
+Absolute necessary files are marked with `▶` in the tree structure below.
 
 ```text
 +-- README.md                            # Optional: Describes the repository
@@ -83,14 +87,16 @@ necessary files are marked with `▶` in the tree structure below.
 |   |   +-- config.json                  # ▶ Configuration of the exercise (explained later)
 |   |   +-- 📂evaluation                # -- 🔽️ ADD YOUR DATABASE AND SOLUTION HERE 🔽 --
 |   |   |   +-- my_database.sqlite       # ▶ The database file
+|   |   |   +-- my_database.nl.sqlite    # Optional: The database for Dutch courses
 |   |   |   +-- solution.sql             # ▶ The SQL model solution file
+|   |   |   +-- solution.nl.sql          # Optional: The SQL model solution file for Dutch courses
 |   |   +-- 📂solution                  # Optional: This will be visible in Dodona for teachers
 |   |   |   +-- solution.sql             # Optional: The SQL model solution file
 |   |   +-- 📂preparation               # Optional folder
 |   |   |   +-- generator.py             # Optional: Script to generate database
 |   |   +-- 📂description               #
-|   |       +-- description.nl.md        # ▶ The description in Dutch
-|   |       +-- description.en.md        # Optional: The description in English
+|   |       +-- description.en.md        # ▶ The description in English
+|   |       +-- description.nl.md        # Optional: The description in Dutch
 |   |       +-- 📂media                 # Optional folder
 |   |       |   +-- some_image.png       # Optional: An image used in the description
 |   |       +-- 📂boilerplate           # Optional folder
@@ -218,6 +224,39 @@ or
   },
   ...
 }
+```
+
+## Exercises in more than one language
+
+An exercise can have a database and a model solution per language, so an English and a Dutch course can share the same
+exercises while the table and column names match the teaching language. Files are selected by a suffix before the
+extension, like `description.nl.md`. A language suffix is a two-letter language code such as `en`, `nl` or `fr`. The
+files without a suffix are the default for every language without its own files, and can be in any language.
+
+Dodona sends the language to the judge: the language of the course, or the language in which the student uses Dodona if
+the course has none. Dodona normally sends a language in which the exercise has a description, so the Dutch files
+also need a `description.nl.md`. Set the language of each course in its course settings. Outside a course, the language
+chosen on the exercise page counts.
+
+- **Solution:** for Dutch submissions the judge uses `solution.nl.sql` if it exists, otherwise `solution.sql`. The same
+  goes for a solution file with another name set in `config.json`.
+- **Databases in the `evaluation` folder:** if there are `*.<language>.sqlite` files for the language of the submission,
+  the judge uses exactly those. Otherwise it uses the `*.sqlite` files without a language suffix. Files with the suffix
+  of another language are never used. The names can differ between languages. Don't use a name like
+  `school.db.sqlite`, as `db` would count as a language; `data.v2.sqlite` has no language suffix.
+- **Databases listed in `database_files`:** each listed file is replaced by its language version
+  (`database1.sqlite` becomes `database1.nl.sqlite`) if that exists, otherwise the listed file is used.
+
+Every language needs all of its databases, and its own solution when the names differ. The regex settings in
+`config.json` apply to every language. The feedback texts of the judge exist in English and Dutch only, and other
+languages get English.
+
+```text
+📂evaluation
++-- astronauts.sqlite         # Used by English courses
++-- astronauten.nl.sqlite     # Used by Dutch courses
++-- solution.sql              # Used by English courses
++-- solution.nl.sql           # Used by Dutch courses
 ```
 
 ## Generator scripts
@@ -351,6 +390,42 @@ print(pd.read_sql(f"PRAGMA TABLE_INFO({table_name});", connection))
 
 connection.commit()
 connection.close()
+```
+
+</details>
+
+### Generate the database for another language
+
+Keep one database as the only source and generate the others from it. This example makes a Dutch database from an English
+one: it copies the database and renames the tables and columns with `ALTER TABLE`. Fill in the rename map.
+
+<details>
+  <summary>Click <b>here</b> to show the code.</summary>
+
+```python
+import sqlite3
+import sys
+
+# {old table name: (new table name, {old column name: new column name})}
+RENAMES = {
+    "astronauts": ("astronauten", {"name": "naam", "country": "land"}),  # Change
+}
+
+source, target = sys.argv[1:3]  # e.g. astronauts.sqlite astronauten.nl.sqlite
+
+source_con = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+target_con = sqlite3.connect(target)
+source_con.backup(target_con)
+source_con.close()
+
+for old_table, (new_table, columns) in RENAMES.items():
+    for old_column, new_column in columns.items():
+        target_con.execute(f'ALTER TABLE "{old_table}" RENAME COLUMN "{old_column}" TO "{new_column}"')
+    if new_table != old_table:
+        target_con.execute(f'ALTER TABLE "{old_table}" RENAME TO "{new_table}"')
+
+target_con.commit()
+target_con.close()
 ```
 
 </details>
