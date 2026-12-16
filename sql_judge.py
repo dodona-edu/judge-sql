@@ -16,6 +16,7 @@ from judge.dodona_command import (
 )
 from judge.dodona_config import UNSET, DodonaConfig
 from judge.errors import internal_error, student_error
+from judge.language_files import files_for_language, language_variant
 from judge.sql_database import SQLDatabase, sql_run_pragma_startup_queries
 from judge.sql_judge_non_select_feedback import non_select_feedback
 from judge.sql_judge_select_feedback import select_feedback
@@ -37,18 +38,24 @@ def _resolve_databases(config: DodonaConfig) -> list[tuple[str, str]]:
         DodonaException: a database file or the database directory is missing, or there are no databases
     """
     if config.database_files is not UNSET:
-        databases = [(str(filename), str(Path(config.resources) / filename)) for filename in config.database_files]
+        directory = Path(config.resources)
+        names = [
+            language_variant(directory, str(filename), config.natural_language) for filename in config.database_files
+        ]
 
-        for _, file in databases:
-            if not Path(file).exists():
-                raise internal_error(config, f"Could not find database file: '{file}'.")
+        for name in names:
+            if not (directory / name).exists():
+                raise internal_error(config, f"Could not find database file: '{directory / name}'.")
     else:
-        database_dir = Path(config.resources) / config.database_dir
+        directory = Path(config.resources) / config.database_dir
 
-        if not database_dir.exists():
-            raise internal_error(config, f"Could not find database directory: '{database_dir}'.")
+        if not directory.exists():
+            raise internal_error(config, f"Could not find database directory: '{directory}'.")
 
-        databases = [(path.name, str(path)) for path in sorted(database_dir.iterdir()) if path.suffix == ".sqlite"]
+        scanned = [path.name for path in sorted(directory.iterdir()) if path.suffix == ".sqlite"]
+        names = files_for_language(scanned, config.natural_language)
+
+    databases = [(name, str(directory / name)) for name in names]
 
     if not databases:
         raise internal_error(
@@ -73,7 +80,8 @@ def _read_solution(config: DodonaConfig) -> list[SQLQuery]:
     Raises:
         DodonaException: the solution file is missing or empty
     """
-    solution_sql = Path(config.resources) / config.solution_sql
+    resources = Path(config.resources)
+    solution_sql = resources / language_variant(resources, config.solution_sql, config.natural_language)
 
     if not solution_sql.exists():
         raise internal_error(config, f"Could not find solution file: '{solution_sql}'.")
